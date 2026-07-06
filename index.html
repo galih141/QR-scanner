@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>QR Scanner</title>
+<meta name="theme-color" content="#111417">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="QR Scanner">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsqr/1.4.0/jsQR.js"></script>
+<style>
+  :root{
+    --ink:#111417;
+    --paper:#f6f5f1;
+    --line:#111417;
+    --accent:#2f6f5e; /* signal green — the "found" color */
+    --accent-soft:#e4efe9;
+    --muted:#6b6f73;
+    --mono: 'SF Mono', 'JetBrains Mono', Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, 'Inter', 'Helvetica Neue', Arial, sans-serif;
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;}
+  body{
+    margin:0;
+    background:var(--ink);
+    font-family:var(--sans);
+    color:var(--paper);
+    display:flex;
+    flex-direction:column;
+    min-height:100vh;
+    overflow:hidden;
+  }
+  header{
+    padding:calc(16px + env(safe-area-inset-top)) 20px 10px;
+    display:flex;
+    align-items:baseline;
+    justify-content:space-between;
+    z-index:5;
+  }
+  header .title{
+    font-family:var(--mono);
+    font-size:13px;
+    letter-spacing:0.12em;
+    text-transform:uppercase;
+    color:var(--paper);
+    opacity:0.85;
+  }
+  header .status{
+    font-family:var(--mono);
+    font-size:11px;
+    letter-spacing:0.08em;
+    color:var(--muted);
+  }
+  header .status.live{ color: #6fd3ab; }
+
+  .stage{
+    position:relative;
+    flex:1;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    overflow:hidden;
+  }
+  video{
+    position:absolute;
+    inset:0;
+    width:100%;
+    height:100%;
+    object-fit:cover;
+  }
+  canvas#overlay{
+    position:absolute;
+    inset:0;
+    width:100%;
+    height:100%;
+    pointer-events:none;
+  }
+  .frame{
+    position:relative;
+    z-index:2;
+    width:min(70vw,280px);
+    aspect-ratio:1/1;
+    pointer-events:none;
+  }
+  .corner{
+    position:absolute;
+    width:38px;
+    height:38px;
+    border:4px solid var(--paper);
+    opacity:0.9;
+  }
+  .corner.tl{top:-3px;left:-3px;border-right:none;border-bottom:none;border-radius:16px 0 0 0;}
+  .corner.tr{top:-3px;right:-3px;border-left:none;border-bottom:none;border-radius:0 16px 0 0;}
+  .corner.bl{bottom:-3px;left:-3px;border-right:none;border-top:none;border-radius:0 0 0 16px;}
+  .corner.br{bottom:-3px;right:-3px;border-left:none;border-top:none;border-radius:0 0 16px 0;}
+  .frame.found .corner{ border-color: #6fd3ab; }
+
+  .scanline{
+    position:absolute;
+    left:6%;
+    right:6%;
+    height:2px;
+    background:linear-gradient(90deg, transparent, var(--paper), transparent);
+    top:0;
+    animation: sweep 2.2s ease-in-out infinite;
+    opacity:0.8;
+  }
+  .frame.found .scanline{ display:none; }
+  @keyframes sweep{
+    0%{ top:4%; }
+    50%{ top:94%; }
+    100%{ top:4%; }
+  }
+
+  .hint{
+    position:absolute;
+    bottom:14%;
+    left:0; right:0;
+    text-align:center;
+    font-family:var(--mono);
+    font-size:12px;
+    letter-spacing:0.06em;
+    color:var(--paper);
+    opacity:0.7;
+    z-index:3;
+    padding:0 24px;
+  }
+
+  .permission, .fallback{
+    position:absolute;
+    inset:0;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    gap:16px;
+    padding:40px;
+    text-align:center;
+    background:var(--ink);
+    z-index:10;
+  }
+  .permission button, .result-panel button, .fallback button{
+    font-family:var(--mono);
+    font-size:13px;
+    letter-spacing:0.05em;
+    text-transform:uppercase;
+    background:var(--paper);
+    color:var(--ink);
+    border:none;
+    padding:13px 22px;
+    border-radius:14px;
+    cursor:pointer;
+  }
+  .permission p, .fallback p{
+    font-size:14px;
+    color:var(--muted);
+    max-width:320px;
+    line-height:1.5;
+  }
+
+  input[type=file]{ display:none; }
+  label.filebtn{
+    font-family:var(--mono);
+    font-size:12px;
+    letter-spacing:0.05em;
+    text-transform:uppercase;
+    color:var(--paper);
+    border:1px solid rgba(246,245,241,0.4);
+    padding:11px 20px;
+    border-radius:999px;
+    cursor:pointer;
+  }
+
+  .result-panel{
+    position:absolute;
+    left:0; right:0; bottom:0;
+    background:var(--paper);
+    color:var(--ink);
+    border-radius:28px 28px 0 0;
+    padding:10px 22px calc(28px + env(safe-area-inset-bottom));
+    transform:translateY(100%);
+    transition:transform 0.32s cubic-bezier(.32,.72,0,1);
+    z-index:8;
+    box-shadow:0 -8px 30px rgba(0,0,0,0.4);
+  }
+  .result-panel::before{
+    content:"";
+    display:block;
+    width:40px;
+    height:4px;
+    border-radius:99px;
+    background:rgba(17,20,23,0.15);
+    margin:8px auto 18px;
+  }
+  .result-panel.show{ transform:translateY(0); }
+  .result-panel .eyebrow{
+    font-family:var(--mono);
+    font-size:11px;
+    letter-spacing:0.1em;
+    text-transform:uppercase;
+    color:var(--accent);
+    margin-bottom:8px;
+  }
+  .result-panel .value{
+    font-size:17px;
+    line-height:1.4;
+    word-break:break-word;
+    margin-bottom:18px;
+    max-height:22vh;
+    overflow-y:auto;
+  }
+  .result-panel .value a{ color:var(--accent); text-decoration:underline; }
+  .actions{
+    display:flex;
+    gap:10px;
+    flex-wrap:wrap;
+  }
+  .actions button{
+    flex:1;
+    min-width:110px;
+  }
+  .actions button.secondary{
+    background:transparent;
+    border:1.5px solid var(--ink);
+    color:var(--ink);
+  }
+  .actions button.copied{
+    background:var(--accent);
+    color:#fff;
+  }
+
+  footer{
+    padding:14px 20px calc(20px + env(safe-area-inset-bottom));
+    display:flex;
+    justify-content:center;
+    z-index:5;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="title">QR Scanner</div>
+  <div class="status" id="status">Initializing…</div>
+</header>
+
+<div class="stage" id="stage">
+  <video id="video" playsinline muted></video>
+  <canvas id="overlay"></canvas>
+  <div class="frame" id="frame">
+    <div class="corner tl"></div>
+    <div class="corner tr"></div>
+    <div class="corner bl"></div>
+    <div class="corner br"></div>
+    <div class="scanline"></div>
+  </div>
+  <div class="hint" id="hint">Point your camera at a QR code</div>
+
+  <div class="permission" id="permission" style="display:none">
+    <div class="title" style="font-family:var(--mono);letter-spacing:0.1em;text-transform:uppercase;font-size:13px;color:var(--paper);">Camera access needed</div>
+    <p id="permissionText">Allow camera access to scan QR codes, or upload an image instead.</p>
+    <button id="retryBtn">Try again</button>
+    <label class="filebtn" for="fileInput">Upload image instead</label>
+  </div>
+
+  <div class="result-panel" id="resultPanel">
+    <div class="eyebrow" id="resultType">Decoded</div>
+    <div class="value" id="resultValue"></div>
+    <div class="actions">
+      <button id="openBtn" style="display:none">Open link</button>
+      <button id="copyBtn" class="secondary">Copy</button>
+      <button id="scanAgainBtn" class="secondary">Scan again</button>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <input type="file" id="fileInput" accept="image/*">
+  <label class="filebtn" for="fileInput">Upload an image</label>
+</footer>
+
+<script>
+const video = document.getElementById('video');
+const overlay = document.getElementById('overlay');
+const ctx = overlay.getContext('2d');
+const statusEl = document.getElementById('status');
+const hint = document.getElementById('hint');
+const frame = document.getElementById('frame');
+const permission = document.getElementById('permission');
+const permissionText = document.getElementById('permissionText');
+const retryBtn = document.getElementById('retryBtn');
+const fileInput = document.getElementById('fileInput');
+const resultPanel = document.getElementById('resultPanel');
+const resultType = document.getElementById('resultType');
+const resultValue = document.getElementById('resultValue');
+const openBtn = document.getElementById('openBtn');
+const copyBtn = document.getElementById('copyBtn');
+const scanAgainBtn = document.getElementById('scanAgainBtn');
+const stage = document.getElementById('stage');
+
+let stream = null;
+let rafId = null;
+let scanning = true;
+let lastValue = null;
+
+function setStatus(text, live){
+  statusEl.textContent = text;
+  statusEl.classList.toggle('live', !!live);
+}
+
+async function startCamera(){
+  permission.style.display = 'none';
+  setStatus('Requesting camera…');
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' } },
+      audio: false
+    });
+    video.srcObject = stream;
+    await video.play();
+    setStatus('Scanning…', true);
+    hint.style.display = 'block';
+    scanning = true;
+    lastValue = null;
+    tick();
+  }catch(err){
+    setStatus('No camera');
+    permission.style.display = 'flex';
+    if(err && err.name === 'NotAllowedError'){
+      permissionText.textContent = 'Camera permission was denied. Enable it in your browser settings, or upload an image instead.';
+    }else if(err && err.name === 'NotFoundError'){
+      permissionText.textContent = 'No camera was found on this device. You can upload an image instead.';
+    }else{
+      permissionText.textContent = 'Camera access failed. You can upload an image instead.';
+    }
+  }
+}
+
+function tick(){
+  if(!scanning) return;
+  if(video.readyState === video.HAVE_ENOUGH_DATA){
+    overlay.width = video.videoWidth;
+    overlay.height = video.videoHeight;
+
+    const w = video.videoWidth, h = video.videoHeight;
+    const cropSize = Math.floor(Math.min(w,h) * 0.7);
+    const sx = Math.floor((w - cropSize)/2);
+    const sy = Math.floor((h - cropSize)/2);
+
+    const tmp = document.createElement('canvas');
+    tmp.width = cropSize; tmp.height = cropSize;
+    const tctx = tmp.getContext('2d');
+    tctx.drawImage(video, sx, sy, cropSize, cropSize, 0, 0, cropSize, cropSize);
+    const imgData = tctx.getImageData(0,0,cropSize,cropSize);
+
+    const code = jsQR(imgData.data, cropSize, cropSize, { inversionAttempts: 'attemptBoth' });
+    ctx.clearRect(0,0,overlay.width, overlay.height);
+
+    if(code && code.data){
+      // draw located box, offset back into full frame coords
+      ctx.strokeStyle = '#6fd3ab';
+      ctx.lineWidth = 4;
+      const pts = [code.location.topLeftCorner, code.location.topRightCorner, code.location.bottomRightCorner, code.location.bottomLeftCorner];
+      ctx.beginPath();
+      pts.forEach((p,i)=>{
+        const x = p.x + sx, y = p.y + sy;
+        if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+      });
+      ctx.closePath();
+      ctx.stroke();
+
+      onFound(code.data);
+    }
+  }
+  rafId = requestAnimationFrame(tick);
+}
+
+function onFound(data){
+  if(data === lastValue) return; // debounce repeats while panel open
+  lastValue = data;
+  scanning = false;
+  frame.classList.add('found');
+  hint.style.display = 'none';
+  setStatus('Found', true);
+  showResult(data);
+  if(navigator.vibrate) navigator.vibrate(60);
+}
+
+function showResult(data){
+  const isUrl = /^https?:\/\//i.test(data.trim());
+  resultType.textContent = isUrl ? 'Link found' : 'Text found';
+  resultValue.innerHTML = '';
+  if(isUrl){
+    const a = document.createElement('a');
+    a.href = data; a.textContent = data; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    resultValue.appendChild(a);
+    openBtn.style.display = 'block';
+    openBtn.onclick = () => window.open(data, '_blank', 'noopener,noreferrer');
+  }else{
+    resultValue.textContent = data;
+    openBtn.style.display = 'none';
+  }
+  copyBtn.textContent = 'Copy';
+  copyBtn.classList.remove('copied');
+  resultPanel.classList.add('show');
+}
+
+copyBtn.addEventListener('click', async () => {
+  try{
+    await navigator.clipboard.writeText(lastValue || '');
+    copyBtn.textContent = 'Copied';
+    copyBtn.classList.add('copied');
+  }catch(e){
+    copyBtn.textContent = 'Copy failed';
+  }
+});
+
+scanAgainBtn.addEventListener('click', () => {
+  resultPanel.classList.remove('show');
+  frame.classList.remove('found');
+  hint.style.display = 'block';
+  setStatus('Scanning…', true);
+  scanning = true;
+  lastValue = null;
+  tick();
+});
+
+retryBtn.addEventListener('click', startCamera);
+
+fileInput.addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if(!file) return;
+  const img = new Image();
+  const reader = new FileReader();
+  reader.onload = (ev) => { img.src = ev.target.result; };
+  img.onload = () => {
+    const c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    const cctx = c.getContext('2d');
+    cctx.drawImage(img,0,0);
+    const imgData = cctx.getImageData(0,0,img.width,img.height);
+    const code = jsQR(imgData.data, img.width, img.height, { inversionAttempts: 'attemptBoth' });
+    if(code && code.data){
+      scanning = false;
+      permission.style.display = 'none';
+      onFound(code.data);
+    }else{
+      alert('No QR code found in that image. Try another one.');
+    }
+  };
+  reader.readAsDataURL(file);
+});
+
+window.addEventListener('beforeunload', () => {
+  if(stream) stream.getTracks().forEach(t => t.stop());
+});
+
+startCamera();
+
+if('serviceWorker' in navigator){
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  });
+}
+</script>
+</body>
+</html>
